@@ -73,33 +73,6 @@ class SiteHelper
         }
     }
 
-    public function sendSMS($mobile_number, $code)
-    {
-        $config = [
-            'accessKeyId' => 'LTAI5tAFCauDqpJMydUp4JJ1',
-            'accessKeySecret' => 'r4NXlnjzjlMcIvrEcrckfZk1mgeWnv',
-        ];
-
-        $client = new Client($config);
-        $sendSms = new SendSms;
-        $sendSms->setPhoneNumbers($mobile_number);
-        $sendSms->setSignName('山创网络科技');
-        $sendSms->setTemplateCode('SMS_465105761');
-        $sendSms->setTemplateParam(['code' => $code]);
-
-        $client->execute($sendSms);
-        // $response = $client->execute($sendSms);
-
-        // $model = new SmsLog();
-        // $model->mobile = $mobile_number;
-        // $model->code = $code;
-        // $model->response = json_encode($response, JSON_UNESCAPED_UNICODE);
-        // $model->remark = '企业认证审核通知';
-        //
-        // $model->save();
-
-    }
-
     public static function encryptJsonData($data, $key) {
         // Convert JSON data to string if necessary
         if (is_array($data) || is_object($data)) {

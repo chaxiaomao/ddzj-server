@@ -59,17 +59,5 @@ return [
             ],
         ],
 
-        'oss' => [
-            'class' => \common\components\alisdk\AliOssApiClient::class,
-            'config' => [
-                'endpoint' => 'oss-cn-huhehaote.aliyuncs.com',
-                'bucket' => 'shanchuang',
-                'bucketId' => 'LTAI5tDEFVM5g1qX78ZVFqwA',
-                'bucketSecret' => 'qtJOKyVHOPagNILP1OPTNRJx1353ox',
-                'ramAccessKeyId' => 'LTAI5tAFCauDqpJMydUp4JJ1',
-                'ramAccessKeySecret' => 'r4NXlnjzjlMcIvrEcrckfZk1mgeWnv',
-            ],
-        ],
-
     ],
 ];
