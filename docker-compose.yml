@@ -1,0 +1,67 @@
+version: '3.2'
+
+services:
+
+  frontend:
+    build: frontend
+    container_name: zycz-frontend-1
+    restart: always
+    ports:
+      - 20080:80
+    volumes:
+      # Re-use local composer cache via host-volume
+      #- ~/.composer-docker/cache:/root/.composer/cache:delegated
+      # Mount source-code for development
+      - ./:/app
+      - ./common/docker/ect/ImageMagick-6/policy.xml:/etc/ImageMagick-6/policy.xml
+
+  backend:
+    build: backend
+    restart: always
+    ports:
+      - 21080:80
+    volumes:
+      # Re-use local composer cache via host-volume
+      #- ~/.composer-docker/cache:/root/.composer/cache:delegated
+      # Mount source-code for development
+      - ./:/app
+
+  service:
+    build: service
+    restart: always
+    ports:
+      - 23080:80
+    volumes:
+      # Re-use local composer cache via host-volume
+      #- ~/.composer-docker/cache:/root/.composer/cache:delegated
+      # Mount source-code for development
+      - ./:/app
+
+  appimage:
+    image: nginx:stable-alpine
+    restart: always
+    ports:
+      - 22080:80
+    volumes:
+      # Re-use local composer cache via host-volume
+      #- ~/.composer-docker/cache:/root/.composer/cache:delegated
+      # Mount source-code for development
+      - ./appimage:/usr/share/nginx/html
+      - ./appimage/log:/var/log/nginx
+      - ./appimage/site.conf:/etc/nginx/sites-available
+      - ./appimage/ssl:/etc/nginx/ssl
+
+#  mysql:
+#    image: mysql:5.7
+#    environment:
+#      - MYSQL_ROOT_PASSWORD=verysecret
+#      - MYSQL_DATABASE=yii2advanced
+#      - MYSQL_USER=yii2advanced
+#      - MYSQL_PASSWORD=secret
+
+  #pgsql:
+  #  image: postgres:9.5
+  #  environment:
+  #    - POSTGRES_DB=yii2advanced
+  #    - POSTGRES_USER=yii2advanced
+  #    - POSTGRES_PASSWORD=secret

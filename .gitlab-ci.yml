@@ -1,0 +1,29 @@
+### 定义阶段
+stages:
+  - deploy
+
+deploy_to_test:
+  stage: deploy
+  only:
+    - dev
+  before_script:
+    - eval $(ssh-agent -s)
+    - ssh-add <(echo "$MATE_PRIVATE_KEY")
+  script:
+    - echo "======================Delopying to test server======================"
+    - ssh -o StrictHostKeyChecking=no wwwroot@39.101.75.124 "cd silujs.com && git reset --hard HEAD && git pull"
+
+deploy_to_prod:
+  stage: deploy
+  ### 只有main分支才执行
+  only:
+    - master
+  when: manual
+  before_script:
+    - eval $(ssh-agent -s)
+    - ssh-add <(echo "$MATE_PRIVATE_KEY")
+  script:
+    - echo "======================Delopying to production server======================"
+    - ssh -o StrictHostKeyChecking=no wwwroot@39.101.75.124 "cd yzjs.com && git reset --hard HEAD && git pull"
+
+
