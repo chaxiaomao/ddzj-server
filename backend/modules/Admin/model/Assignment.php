@@ -2,6 +2,10 @@
 
 namespace backend\modules\Admin\model;
 
+use backend\modules\Admin\components\RbacMutation;
+use yii\rbac\Item;
+use yii\web\ConflictHttpException;
+use yii\web\NotFoundHttpException;
 use backend\modules\Admin\components\route\Configs;
 use backend\modules\Admin\components\route\Helper;
 use Yii;
@@ -40,24 +44,21 @@ class Assignment extends \yii\base\BaseObject
      */
     public function assign($items)
     {
-        $manager = Yii::$app->authManager;
-        $success = 0;
-
-        /// adapted for bulma
-        $manager->revokeAll($this->id);
-
-        foreach ($items as $name) {
-            try {
-                $item = $manager->getRole($name);
-                $item = $item ?: $manager->getPermission($name);
-                $manager->assign($item, $this->id);
-                $success++;
-            } catch (\Exception $exc) {
-                Yii::error($exc->getMessage(), __METHOD__);
+        return RbacMutation::run(function ($manager) use ($items) {
+            $this->requireUser();
+            $names = RbacMutation::names($items);
+            $roles = [];
+            $permissions = [];
+            foreach ($names as $name) {
+                $item = RbacMutation::item($manager, $name);
+                if ((int) $item->type === Item::TYPE_ROLE) {
+                    $roles[] = $item->name;
+                } else {
+                    $permissions[] = $item->name;
+                }
             }
-        }
-        Helper::invalidate();
-        return $success;
+            return $this->replace($manager, $roles, $permissions);
+        });
     }
 
     /**
@@ -67,20 +68,17 @@ class Assignment extends \yii\base\BaseObject
      */
     public function revoke($items)
     {
-        $manager = Configs::authManager();
-        $success = 0;
-        foreach ($items as $name) {
-            try {
-                $item = $manager->getRole($name);
-                $item = $item ?: $manager->getPermission($name);
-                $manager->revoke($item, $this->id);
-                $success++;
-            } catch (\Exception $exc) {
-                Yii::error($exc->getMessage(), __METHOD__);
+        return RbacMutation::run(function ($manager) use ($items) {
+            $this->requireUser();
+            $current = $manager->getAssignments($this->id);
+            $names = array_intersect(array_keys($current), RbacMutation::names($items));
+            foreach ($names as $name) {
+                if (!$manager->revoke(RbacMutation::item($manager, $name), $this->id)) {
+                    throw new ConflictHttpException('授权已变化，请刷新后重试。');
+                }
             }
-        }
-        Helper::invalidate();
-        return $success;
+            return count($names);
+        });
     }
 
     /**
@@ -90,29 +88,18 @@ class Assignment extends \yii\base\BaseObject
     public function getItems()
     {
         $manager = Configs::authManager();
-        $available = [];
-        foreach (array_keys($manager->getRoles()) as $name) {
-            $available[$name] = 'role';
-        }
-
-        foreach (array_keys($manager->getPermissions()) as $name) {
-            if ($name[0] != '/') {
-                $available[$name] = 'permission';
+        $available = array_fill_keys(array_keys($manager->getRoles()), 'role')
+            + array_fill_keys(array_keys($manager->getPermissions()), 'permission');
+        $assigned = [];
+        foreach ($manager->getAssignments($this->id) as $name => $item) {
+            if (isset($available[$name])) {
+                $assigned[$name] = $available[$name];
+                unset($available[$name]);
             }
         }
-
-        $assigned = [];
-        foreach ($manager->getAssignments($this->id) as $item) {
-            $assigned[$item->roleName] = $available[$item->roleName];
-            unset($available[$item->roleName]);
-        }
-
         ksort($available);
         ksort($assigned);
-        return [
-            'available' => $available,
-            'assigned' => $assigned,
-        ];
+        return ['available' => $available, 'assigned' => $assigned];
     }
 
     /**
@@ -123,5 +110,107 @@ class Assignment extends \yii\base\BaseObject
         if ($this->user) {
             return $this->user->$name;
         }
+    }
+
+    public function requireUser(): BeUser
+    {
+        if ((!is_string($this->id) && !is_int($this->id)) || !preg_match('/^[1-9][0-9]{0,18}$/D', (string) $this->id)) {
+            throw new NotFoundHttpException('管理员不存在。');
+        }
+        $user = BeUser::findOne($this->id);
+        if ($user === null) {
+            throw new NotFoundHttpException('管理员不存在。');
+        }
+        return $user;
+    }
+
+    public function details($manager): array
+    {
+        $user = $this->requireUser();
+        $directRoles = [];
+        $directPermissions = [];
+        $inherited = [];
+        foreach ($manager->getAssignments($this->id) as $name => $assignment) {
+            $item = RbacMutation::item($manager, $name);
+            if ((int) $item->type === Item::TYPE_ROLE) {
+                $directRoles[] = (string) $name;
+            } else {
+                $directPermissions[] = (string) $name;
+            }
+            $queue = $manager->getChildren($name);
+            $visited = [];
+            while ($queue !== []) {
+                $child = array_pop($queue);
+                if (isset($visited[$child->name])) {
+                    continue;
+                }
+                $visited[$child->name] = true;
+                if ((int) $child->type === Item::TYPE_PERMISSION) {
+                    $inherited[$child->name][] = (string) $name;
+                }
+                foreach ($manager->getChildren($child->name) as $descendant) {
+                    $queue[] = $descendant;
+                }
+            }
+        }
+        $options = static function (array $items): array {
+            return array_values(array_map(static function ($item) {
+                return ['name' => $item->description ? $item->description . '（' . $item->name . '）' : $item->name, 'value' => $item->name];
+            }, $items));
+        };
+
+        return [
+            'user' => $user->adminFields(),
+            'roles' => $options($manager->getRoles()),
+            'permissions' => $options($manager->getPermissions()),
+            'assigned_roles' => $directRoles,
+            'assigned_permissions' => $directPermissions,
+            'inherited_permissions' => (object) $inherited,
+            'revision' => RbacMutation::snapshot(array_merge($directRoles, $directPermissions)),
+        ];
+    }
+
+    public function replace($manager, $roles, $permissions, $revision = null): int
+    {
+        $this->requireUser();
+        $current = $manager->getAssignments($this->id);
+        if ($revision !== null && $revision !== RbacMutation::snapshot(array_keys($current))) {
+            throw new ConflictHttpException('管理员的授权已变化，请刷新后重试。');
+        }
+        $wanted = [];
+        foreach ([Item::TYPE_ROLE => $roles, Item::TYPE_PERMISSION => $permissions] as $type => $names) {
+            foreach (RbacMutation::names($names) as $name) {
+                $item = RbacMutation::item($manager, $name, $type);
+                $wanted[$item->name] = $item;
+            }
+        }
+
+        foreach (array_diff_key($current, $wanted) as $name => $assignment) {
+            if (!$manager->revoke(RbacMutation::item($manager, $name), $this->id)) {
+                throw new ConflictHttpException('撤销授权失败。');
+            }
+        }
+        foreach (array_diff_key($wanted, $current) as $item) {
+            $manager->assign($item, $this->id);
+        }
+
+        return count($wanted);
+    }
+
+    public function grant($items): int
+    {
+        return RbacMutation::run(function ($manager) use ($items) {
+            $this->requireUser();
+            $current = $manager->getAssignments($this->id);
+            $count = 0;
+            foreach (RbacMutation::names($items) as $name) {
+                $item = RbacMutation::item($manager, $name);
+                if (!isset($current[$item->name])) {
+                    $manager->assign($item, $this->id);
+                    $count++;
+                }
+            }
+            return $count;
+        });
     }
 }

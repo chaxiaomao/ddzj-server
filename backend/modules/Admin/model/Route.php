@@ -2,6 +2,12 @@
 
 namespace backend\modules\Admin\model;
 
+use backend\modules\Admin\components\AccessControl;
+use backend\modules\Admin\components\RbacMutation;
+use common\rest\controllers\AuthController;
+use yii\rbac\Item;
+use yii\web\BadRequestHttpException;
+use yii\web\ConflictHttpException;
 use backend\modules\Admin\components\route\Configs;
 use backend\modules\Admin\components\route\Helper;
 use backend\modules\Admin\components\route\RouteRule;
@@ -32,34 +38,24 @@ class Route extends \yii\base\BaseObject
      */
     public function addNew($routes)
     {
-        $manager = Yii::$app->authManager;
-        foreach ($routes as $route) {
-            try {
-                $r = explode('&', $route);
-                $item = $manager->createPermission($this->getPermissionName($route));
-                if (count($r) > 1) {
-                    $action = '/' . trim((string)$r[0], '/');
-                    if (($itemAction = $manager->getPermission($action)) === null) {
-                        $itemAction = $manager->createPermission($action);
-                        $manager->add($itemAction);
-                    }
-                    unset($r[0]);
-                    foreach ($r as $part) {
-                        $part = explode('=', $part);
-                        $item->data['params'][$part[0]] = isset($part[1]) ? $part[1] : '';
-                    }
-                    $this->setDefaultRule();
-                    $item->ruleName = RouteRule::RULE_NAME;
-                    $manager->add($item);
-                    $manager->addChild($item, $itemAction);
-                } else {
-                    $manager->add($item);
+        RbacMutation::run(function ($manager) use ($routes) {
+            foreach (RbacMutation::names($routes) as $route) {
+                $name = $this->getPermissionName($route);
+                if (!self::isProtectedAction($name)) {
+                    throw new BadRequestHttpException('该名称没有对应的受保护后台操作：' . $name);
                 }
-            } catch (Exception $exc) {
-                Yii::error($exc->getMessage(), __METHOD__);
+                $existing = $manager->getItem($name);
+                if ($existing !== null) {
+                    if ((int) $existing->type !== Item::TYPE_PERMISSION) {
+                        throw new ConflictHttpException('该路由名称已被使用。');
+                    }
+                    continue;
+                }
+                if (!$manager->add($manager->createPermission($name))) {
+                    throw new ConflictHttpException('无法注册路由权限。');
+                }
             }
-        }
-        Helper::invalidate();
+        });
     }
 
     /**
@@ -69,16 +65,11 @@ class Route extends \yii\base\BaseObject
      */
     public function remove($routes)
     {
-        $manager = Configs::authManager();
-        foreach ($routes as $route) {
-            try {
-                $item = $manager->createPermission($this->getPermissionName($route));
-                $manager->remove($item);
-            } catch (Exception $exc) {
-                Yii::error($exc->getMessage(), __METHOD__);
+        RbacMutation::run(function ($manager) use ($routes) {
+            foreach (RbacMutation::names($routes) as $route) {
+                RbacMutation::delete($manager, $this->getPermissionName($route), Item::TYPE_PERMISSION);
             }
-        }
-        Helper::invalidate();
+        });
     }
 
     /**
@@ -211,8 +202,12 @@ class Route extends \yii\base\BaseObject
         Yii::beginProfile($token, __METHOD__);
         try {
             foreach ($module->getModules() as $id => $child) {
-                if (($child = $module->getModule($id)) !== null) {
-                    $this->getRouteRecursive($child, $result);
+                try {
+                    if (($child = $module->getModule($id)) !== null) {
+                        $this->getRouteRecursive($child, $result);
+                    }
+                } catch (\Throwable $error) {
+                    Yii::warning('Skipping unavailable RBAC module: ' . $id, __METHOD__);
                 }
             }
 
@@ -338,6 +333,26 @@ class Route extends \yii\base\BaseObject
     {
         if (Configs::authManager()->getRule(RouteRule::RULE_NAME) === null) {
             Configs::authManager()->add(new RouteRule());
+        }
+    }
+
+    public static function isProtectedAction(string $name): bool
+    {
+        if (!preg_match('~^/(?:[a-z0-9-]+/)+[a-z0-9-]+$~D', $name) || $name === '/admin/user/logout') {
+            return false;
+        }
+        try {
+            $result = Yii::$app->createController(substr($name, 1));
+            if (!$result || !($result[0] instanceof AuthController)) {
+                return false;
+            }
+            $action = $result[0]->createAction($result[1]);
+            $access = $result[0]->behaviors()['access'] ?? [];
+            return $action !== null && '/' . $action->uniqueId === $name
+                && ($access['class'] ?? null) === AccessControl::class
+                && !in_array($action->uniqueId, $access['allowActions'] ?? [], true);
+        } catch (\Throwable $error) {
+            return false;
         }
     }
 }

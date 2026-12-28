@@ -16,6 +16,7 @@ use yii\web\IdentityInterface;
  * @property string|null $access_token
  * @property string|null $mobile_number
  * @property string|null $avatar
+ * @property string|null $wx_avatar
  * @property string|null $display_name
  * @property string|null $wx_openid
  * @property string|null $wx_unionid
@@ -27,7 +28,6 @@ use yii\web\IdentityInterface;
  */
 class FeUser extends ActiveRecord implements IdentityInterface
 {
-    public const STATUS_ACTIVE = 1;
 
     public static function tableName()
     {
@@ -65,6 +65,12 @@ class FeUser extends ActiveRecord implements IdentityInterface
     public function fields()
     {
         return ['id', 'username', 'avatar', 'display_name'];
+    }
+
+    /** Codex：协议记录与资料一同保存，作为账号已完善报名资料的标记。 */
+    public function hasSignupProfile(): bool
+    {
+        return $this->policy_consent !== null && $this->policy_consent !== '';
     }
 
     public static function findIdentity($id)

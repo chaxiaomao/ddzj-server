@@ -96,4 +96,15 @@ class RouteController extends AuthController
         // Yii::$app->getResponse()->format = 'json';
         // return $model->getRoutes();
     }
+
+    protected function verbs()
+    {
+        return [
+            'index' => ['GET'],
+            'create' => ['POST'],
+            'assign' => ['POST'],
+            'remove' => ['POST'],
+            'refresh' => ['POST'],
+        ];
+    }
 }

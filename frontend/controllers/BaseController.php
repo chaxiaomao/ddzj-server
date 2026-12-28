@@ -14,12 +14,6 @@ use yii\web\NotFoundHttpException;
 
 class BaseController extends \common\rest\controllers\Controller
 {
-    public $requiredLogin = false;
-    public $requiredAuth = false;
-
-    protected $_currentUser = null;
-    protected $_wechatUser = null;
-
 
     public function behaviors()
     {

@@ -2,6 +2,9 @@
 
 namespace backend\modules\Admin\controllers;
 
+use backend\modules\Admin\components\RbacMutation;
+use backend\modules\Admin\components\route\Helper;
+use yii\web\BadRequestHttpException;
 use backend\modules\Admin\model\BeUser;
 use backend\modules\Admin\model\Permission;
 use backend\modules\Admin\model\Role;
@@ -107,17 +110,22 @@ class AssignmentController extends AuthController
      */
     public function actionAssign($id)
     {
-        $items = Yii::$app->getRequest()->post('items', []);
-        $partner_id = Yii::$app->getRequest()->post('partner_id', 0);
-        $model = new \backend\modules\Admin\model\Assignment($id);
-        $success = $model->assign($items);
-
-        if ($partner_id) {
-            PartnerBelongs::attachBelongsData($partner_id, BeUser::className(), $id, true);
+        $request = Yii::$app->request;
+        $assignment = new \backend\modules\Admin\model\Assignment($id);
+        if ($request->post('items') !== null) {
+            $count = $assignment->assign($request->post('items'));
+            return ResponseDatum::getSuccessDatum($count, ['msg' => '管理员授权已保存。']);
         }
-        // Yii::$app->getResponse()->format = 'json';
-        // return array_merge($model->getItems(), ['success' => $success]);
-        return ResponseDatum::getSuccessDatum($success);
+
+        $revision = $request->post('revision');
+        if (!is_string($revision) || $revision === '') {
+            throw new BadRequestHttpException('请先加载当前管理员的授权。');
+        }
+
+        $count = RbacMutation::run(static function ($manager) use ($assignment, $request, $revision) {
+            return $assignment->replace($manager, $request->post('roles'), $request->post('permissions'), $revision);
+        });
+        return ResponseDatum::getSuccessDatum($count, ['msg' => '管理员授权已保存。']);
     }
 
     /**
@@ -127,11 +135,9 @@ class AssignmentController extends AuthController
      */
     public function actionRevoke($id)
     {
-        $items = Yii::$app->getRequest()->post('items', []);
-        $model = new Assignment($id);
-        $success = $model->revoke($items);
-        Yii::$app->getResponse()->format = 'json';
-        return array_merge($model->getItems(), ['success' => $success]);
+        $assignment = new \backend\modules\Admin\model\Assignment($id);
+        $count = $assignment->revoke(Yii::$app->request->post('items', []));
+        return array_merge($assignment->getItems(), ['success' => $count]);
     }
 
     /**
@@ -250,38 +256,56 @@ class AssignmentController extends AuthController
 
     public function actionInitAdmin($id = null)
     {
-        $assignmentRoles = [];
-        $assignmentPermissions = [];
-
-        $roles = [];
-        $permissions = [];
-
-        foreach (Yii::$app->authManager->getPermissions() as $item) {
-            $key = "$item->description($item->name)";
-            $permissions[] = ['name' => $key, 'value' => $item->name];
+        $manager = Yii::$app->authManager;
+        if ($id === null) {
+            $roles = array_values(array_map(static function ($role) {
+                return ['name' => $role->description ?: $role->name, 'value' => $role->name];
+            }, $manager->getRoles()));
+            return ResponseDatum::getSuccessDatum(['roles' => $roles]);
         }
-
-        foreach (Yii::$app->authManager->getRoles() as $item) {
-            $roles[] = ['name' => $item->name, 'value' => $item->name];
-        }
-
-        if ($id) {
-            $items = Yii::$app->authManager->getRolesByUser($id);
-            foreach ($items as $item) {
-                $assignmentRoles[] = $item->name;
-            }
-            $items = Yii::$app->authManager->getPermissionsByUser($id);
-            foreach ($items as $item) {
-                $assignmentPermissions[] = $item->name;
-            }
-        }
-
-        return ResponseDatum::getSuccessDatum([
-            'roles' => $roles,
-            'permissions' => $permissions,
-            'assigned_permissions' => $assignmentPermissions,
-            'assigned_roles' => $assignmentRoles,
-        ]);
+        $assignment = new \backend\modules\Admin\model\Assignment($id);
+        return ResponseDatum::getSuccessDatum($assignment->details($manager));
     }
 
+
+    public function behaviors()
+    {
+        $behaviors = parent::behaviors();
+        $behaviors['access']['allowActions'][] = 'admin/assignment/access';
+        return $behaviors;
+    }
+
+    protected function verbs()
+    {
+        return [
+            'access' => ['GET'],
+            'init-admin' => ['GET'],
+            'assign' => ['POST'],
+            'revoke' => ['POST'],
+        ];
+    }
+
+    public function actionAccess()
+    {
+        $can = static function (string $name): bool {
+            return Helper::checkRoute('/admin/' . $name);
+        };
+        $manage = RbacMutation::canManage();
+        return ResponseDatum::getSuccessDatum([
+            'admin' => [
+                'index' => $can('user/index'), 'view' => $can('user/view'), 'edit' => $can('user/edit'),
+                'credentials' => $manage && $can('user/edit'),
+                'options' => $can('assignment/init-admin'),
+                'assignment' => $manage && $can('assignment/init-admin') && $can('assignment/assign'),
+            ],
+            'role' => [
+                'index' => $can('role/index'), 'view' => $can('role/view'),
+                'edit' => $manage && $can('role/edit'), 'delete' => $manage && $can('role/delete'),
+            ],
+            'permission' => [
+                'index' => $can('permission/index'),
+                'edit' => $manage && $can('permission/edit'), 'delete' => $manage && $can('permission/delete'),
+            ],
+        ]);
+    }
 }

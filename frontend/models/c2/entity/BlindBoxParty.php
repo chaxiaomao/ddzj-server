@@ -18,8 +18,9 @@ class BlindBoxParty extends \common\models\c2\entity\BlindBoxParty
             'cityName' => 'city_name',
             'kind',
             'title',
+            'cover_url',
+            'upcomingStartsAt' => static function ($model) { return $model->upcomingStartsAt(); },
             'startsAt' => static function ($model) { return $model->dateTime($model->starts_at)->format(DATE_ATOM); },
-            'venueHint' => 'venue_title',
             'feeFen' => static function ($model) { return (int) $model->fee_fen; },
             'tags' => static function ($model) { return $model->jsonList('tags'); },
             'enrolledCount' => static function ($model) { return (int) $model->enrolled_count; },
@@ -32,22 +33,42 @@ class BlindBoxParty extends \common\models\c2\entity\BlindBoxParty
         return new DateTimeImmutable($value, new DateTimeZone('Asia/Shanghai'));
     }
 
+    /** Codex：按开场时间排序并去重，供活动列表和详情共用。 */
+    private function scheduledStarts()
+    {
+        $starts = [];
+        foreach (['starts_at', 'alternate_starts_at', 'extra_starts_at'] as $field) {
+            if ($this->$field) {
+                $start = $this->dateTime($this->$field);
+                $starts[$start->format(DATE_ATOM)] = ['id' => $field, 'start' => $start];
+            }
+        }
+        ksort($starts);
+        return $starts;
+    }
+
+    /** Codex：列表仅展示尚未开场的实际排期。 */
+    private function upcomingStartsAt()
+    {
+        $now = $this->dateTime('now');
+        $upcoming = array_filter($this->scheduledStarts(), static function ($option) use ($now) {
+            return $option['start'] >= $now;
+        });
+        return array_keys($upcoming);
+    }
+
     /** Codex：只输出实际填写的场次，并生成无开场时刻的今天补位项。 */
     private function dates()
     {
         $today = $this->dateTime('today')->format('Y-m-d');
-        $options = [];
-        foreach (['starts_at', 'alternate_starts_at', 'extra_starts_at'] as $field) {
-            if (!$this->$field) {
-                continue;
-            }
-            $start = $this->dateTime($this->$field);
-            if ($start->format('Y-m-d') !== $today) {
-                $options[$start->format(DATE_ATOM)] = $this->dateOption($field, $start->format('Y-m-d'), $start);
+        $options = [$this->dateOption('today', $today, null)];
+        foreach ($this->scheduledStarts() as $option) {
+            $date = $option['start']->format('Y-m-d');
+            if ($date !== $today) {
+                $options[] = $this->dateOption($option['id'], $date, $option['start']);
             }
         }
-        ksort($options);
-        return array_merge([$this->dateOption('today', $today, null)], array_values($options));
+        return $options;
     }
 
     private function dateOption($id, $date, $start)
@@ -90,7 +111,6 @@ class BlindBoxParty extends \common\models\c2\entity\BlindBoxParty
             'id' => (string) $this->id, 'title' => $this->title, 'eyebrow' => $this->eyebrow,
             'subtitle' => $this->subtitle, 'coverUrl' => $this->cover_url, 'durationNote' => $this->duration_note,
             'venue' => [
-                'title' => $this->venue_title, 'note' => $this->venue_note,
                 'unlockHours' => $this->venue_unlock_hours === null ? null : (int) $this->venue_unlock_hours,
             ],
             'tableSummary' => ['title' => $this->seats_per_table . ' 人/桌', 'note' => implode('或', array_column($tables, 'title'))],

@@ -16,8 +16,6 @@ use yii\web\UnauthorizedHttpException;
  * This is the model class for table "{{%be_user}}".
  *
  * @property integer $id
- * @property integer $type
- * @property string $attributeset_id
  * @property string $username
  * @property string $email
  * @property string $mobile_number;
@@ -53,7 +51,6 @@ class BeUser extends \cza\base\models\ActiveRecord implements IdentityInterface
             'id',
             'username',
             'email',
-            'type',
             'confirmed_at',
             'registration_ip',
             // 'mobile_number',
@@ -63,9 +60,6 @@ class BeUser extends \cza\base\models\ActiveRecord implements IdentityInterface
             'created_at',
             'position',
             'status',
-            'partner' => function(BeUser $model) {
-                return $model->getPartner(['entity_class' => BeUser::className()])->one();
-            }
         ];
     }
 
@@ -83,12 +77,12 @@ class BeUser extends \cza\base\models\ActiveRecord implements IdentityInterface
     public function rules()
     {
         return [
-            [['type', 'attributeset_id', 'flags', 'created_by', 'updated_by', 'status', 'position', 'partner_id'], 'integer'],
+            [[  'created_by', 'updated_by', 'status', 'position', 'partner_id'], 'integer'],
             [['username', 'email'], 'required'],
             ['username', 'unique', 'on' => 'create'],
             ['password', 'required', 'on' => 'create'],
             [['confirmed_at', 'blocked_at', 'last_login_at', 'created_at', 'updated_at', 'password'], 'safe'],
-            [['username', 'email', 'access_token', 'password_hash', 'auth_key', 'unconfirmed_email', 'registration_ip', 'last_login_ip', 'open_id'], 'string', 'max' => 255],
+            [['username', 'email', 'access_token', 'password_hash', 'auth_key', 'unconfirmed_email', 'registration_ip', 'last_login_ip', ], 'string', 'max' => 255],
             //mobileNumber rules
             // 'moblieNumberLength' => ['mobile_number', 'match', 'pattern' => '/^1[0-9]{10}$/', 'message' => \Yii::t('app.c2', 'Must be mobile number'), 'on' => ['register', 'create', 'update']],
         ];
@@ -257,14 +251,6 @@ class BeUser extends \cza\base\models\ActiveRecord implements IdentityInterface
         return parent::beforeDelete();
     }
 
-    public function deletePartnerBelongs()
-    {
-        $models = PartnerBelongs::find()->where(['entity_class' => BeUser::className(), 'entity_id' => $this->id])->all();
-        foreach ($models as $model) {
-            $model->delete();
-        }
-    }
-
     /**
      * @inheritdoc
      */
@@ -279,7 +265,7 @@ class BeUser extends \cza\base\models\ActiveRecord implements IdentityInterface
      */
     public static function findIdentity($id)
     {
-        return static::findOne(['id' => $id, 'status' => EntityModelStatus::STATUS_ACTIVE]);
+        return static::findOne(['id' => $id, 'status' => EntityModelStatus::STATUS_ACTIVE, 'blocked_at' => null]);
     }
 
     /**
@@ -287,18 +273,17 @@ class BeUser extends \cza\base\models\ActiveRecord implements IdentityInterface
      */
     public static function findIdentityByAccessToken($token, $type = null)
     {
-        //todo jwt or verify expired_at
-        $user = static::findOne(['access_token' => $token]);
-        if ($user && $user->status == EntityModelStatus::STATUS_ACTIVE) {
-            if (strtotime($user->last_login_at) > time() - 60 * 60 * 6) {
-                return $user;
-            }
-            $user->updateAttributes([
-                'access_token' => \Yii::$app->security->generateRandomString()
-            ]);
+        if (!is_string($token) || $token === '') {
+            return null;
+        }
+        $user = static::findOne(['access_token' => $token, 'status' => EntityModelStatus::STATUS_ACTIVE, 'blocked_at' => null]);
+        if ($user && strtotime($user->last_login_at) > time() - 60 * 60 * 6) {
+            return $user;
+        }
+        if ($user) {
+            static::updateAll(['access_token' => Yii::$app->security->generateRandomString()], ['id' => $user->id, 'access_token' => $token]);
         }
         return null;
-        // throw new UnauthorizedHttpException(Yii::t('app.c2', 'User invalid, Pleas reconnect.'));
     }
 
     public function getId()
@@ -321,14 +306,73 @@ class BeUser extends \cza\base\models\ActiveRecord implements IdentityInterface
         return Yii::$app->security->validatePassword($password, $this->password_hash);
     }
 
-    public function getPartner($cond = [])
+
+    public const ADMIN_FIELDS = ['id', 'username', 'email', 'status', 'blocked_at', 'last_login_at', 'created_at'];
+
+    public function adminFields(): array
     {
-        return $this->hasOne(Partner::className(), ['id' => 'partner_id'])
-            ->viaTable('{{%partner_belongs}}', ['entity_id' => 'id'], function ($query) use ($cond) {
-                /* @var $query \yii\db\ActiveQuery */
-                $query->andFilterWhere($cond);
-                $query->andFilterWhere(['{{%partner_belongs}}.status' => EntityModelStatus::STATUS_ACTIVE]);
-                // Yii::info($query->createCommand()->rawSql);
-            });
+        return $this->getAttributes(self::ADMIN_FIELDS);
+    }
+
+    public function saveAdminProfile(array $values): bool
+    {
+        $username = isset($values['username']) && is_string($values['username']) ? trim($values['username']) : '';
+        $email = isset($values['email']) && is_string($values['email']) ? trim($values['email']) : '';
+        if ($username === '' || mb_strlen($username) > 255) {
+            $this->addError('username', '请填写有效的用户名。');
+        } elseif (static::find()->where(['username' => $username])->andWhere(['<>', 'id', $this->id])->exists()) {
+            $this->addError('username', '用户名已被使用。');
+        }
+        if (mb_strlen($email) > 255 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $this->addError('email', '请填写有效的邮箱。');
+        }
+
+        $password = $values['password'] ?? '';
+        if (array_key_exists('password', $values) && (!is_string($values['password'])
+            || ($password !== '' && (mb_strlen($password) < 8 || strlen($password) > 72 || strpos($password, "\0") !== false)))) {
+            $this->addError('password', '新密码至少 8 个字符且最多 72 个 UTF-8 字节。');
+        }
+        $status = $values['status'] ?? null;
+        $validStatuses = [EntityModelStatus::STATUS_ACTIVE, EntityModelStatus::STATUS_INACTIVE];
+        if (array_key_exists('status', $values) && !in_array($status, array_merge($validStatuses, array_map('strval', $validStatuses)), true)) {
+            $this->addError('status', '请选择有效的账号状态。');
+        }
+        if ($this->hasErrors()) {
+            return false;
+        }
+
+        $this->username = $username;
+        $this->email = $email;
+        $attributes = ['username', 'email', 'updated_at'];
+        $revokeSession = false;
+        if ($password !== '') {
+            $this->password_hash = Yii::$app->security->generatePasswordHash($password);
+            $attributes[] = 'password_hash';
+            $revokeSession = true;
+        }
+        $status = $status === null ? null : (int) $status;
+        if ($status !== null && ($status !== (int) $this->status || ($status === EntityModelStatus::STATUS_ACTIVE && $this->blocked_at !== null))) {
+            $this->status = $status;
+            $this->blocked_at = $status === EntityModelStatus::STATUS_ACTIVE ? null : date('Y-m-d H:i:s');
+            $attributes[] = 'status';
+            $attributes[] = 'blocked_at';
+            $revokeSession = true;
+        }
+        if ($revokeSession) {
+            $this->access_token = Yii::$app->security->generateRandomString();
+            $this->auth_key = Yii::$app->security->generateRandomString();
+            $attributes[] = 'access_token';
+            $attributes[] = 'auth_key';
+        }
+
+        try {
+            return $this->save(false, $attributes);
+        } catch (\yii\db\IntegrityException $error) {
+            if ((int) ($error->errorInfo[1] ?? 0) !== 1062) {
+                throw $error;
+            }
+            $this->addError('username', '用户名或邮箱已被使用。');
+            return false;
+        }
     }
 }

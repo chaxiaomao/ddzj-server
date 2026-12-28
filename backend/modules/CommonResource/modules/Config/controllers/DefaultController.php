@@ -87,37 +87,5 @@ class DefaultController extends AuthController
         }
     }
 
-    public function actionInitAll()
-    {
-        $partnerId = Yii::$app->user->getPartnerId();
-        ///config
-        /// partner ext
-        /// constant data
-
-        if ($partnerId) {
-            $feusertypes[] = ['label' => Yii::t('app.c2', 'Promoter'), 'value' => FeUserType::TYPE_PROMOTER];
-        } else {
-            $feusertypes = [];
-            foreach (FeUserType::getHashMap('id', 'label') as $k => $item) {
-                $feusertypes[] = ['label' => $item, 'value' => $k];
-            }
-        }
-
-        $registration_from = [];
-        foreach (RegistrationFromType::getHashMap('id', 'label') as $k => $item) {
-            $registration_from[] = ['label' => $item, 'value' => $k];
-        }
-
-        $registration_src_type = [];
-        foreach (RegistrationSrcType::getHashMap('id', 'label') as $k => $item) {
-            $registration_src_type[] = ['label' => $item, 'value' => $k];
-        }
-
-        return ResponseDatum::getSuccessDatum([
-            'fe_user_type' => $feusertypes,
-            'registration_from' => $registration_from,
-            'registration_src_type' => $registration_src_type,
-        ]);
-    }
 
 }

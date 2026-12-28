@@ -11,6 +11,8 @@
 
 namespace backend\modules\Admin\model;
 
+use backend\modules\Admin\components\RbacMutation;
+use yii\web\ConflictHttpException;
 use backend\modules\Admin\components\route\Helper;
 use Yii;
 use yii\data\ActiveDataProvider;
@@ -45,44 +47,7 @@ class Role extends AuthItem
      */
     public function search($params = [])
     {
-        // $items = array_filter(Yii::$app->authManager->getPermissions(), function ($item) {
-        //     // $isPermission = 2 == Item::TYPE_PERMISSION;
-        //     return Item::TYPE_PERMISSION xor strncmp($item->name, '/', 1) === 0;
-        // });
-
-        $query = AuthItem::find();
-
-        // $query = (new Query)->select(['name', 'description', 'rule_name'])
-        //     ->where(['not like', 'name', new Expression('"/%"')])
-        //     ->andWhere(['type' => Item::TYPE_PERMISSION])
-        //     ->from($this->manager->itemTable);
-
-        // $query->where(['not like', 'name', new Expression('"/%"')])
-        //     ->andWhere(['type' => $this->type]);
-
-        $query->where(['type' => $this->type]);
-
-        $dataProvider = new ActiveDataProvider([
-            'query' => $query,
-            'sort' => [
-                'sortParam' => $this->getSortParamName(),
-            ],
-            'pagination' => [
-                'pageParam' => $this->getPageParamName(),
-                'pageSize' => isset($params['pageSize']) ? $params['pageSize'] : 10,
-            ],
-            // 'allModels' => $query->all(),
-        ]);
-
-
-        if ($this->load($params) && $this->validate()) {
-            $query->andFilterWhere(['like', 'name', $this->name])
-                ->andFilterWhere(['like', 'description', $this->description])
-                ->andFilterWhere(['like', 'rule_name', $this->rule_name]);
-        }
-
-        return $dataProvider;
-
+        return RbacItemSearch::search($params, Item::TYPE_ROLE, $this->formName(), $this->getSortParamName());
     }
 
     /**
@@ -108,31 +73,9 @@ class Role extends AuthItem
      */
     public function addChildren($items)
     {
-        $manager = \Yii::$app->authManager;
-
-        $success = 0;
-        $item = $manager->getRole($this->name);
-
-        /// adapter for bulma
-        $manager->removeChildren($item);
-
-        foreach ($items as $name) {
-            $child = $manager->getPermission($name);
-            if ($this->type == Item::TYPE_ROLE && $child === null) {
-                $child = $manager->getRole($name);
-            }
-            try {
-                $manager->addChild($item, $child);
-                $success++;
-            } catch (\Exception $exc) {
-                \Yii::error($exc->getMessage(), __METHOD__);
-            }
-        }
-        if ($success > 0) {
-            Helper::invalidate();
-        }
-
-        return $success;
+        return RbacMutation::run(function ($manager) use ($items) {
+            return RbacMutation::changeChildren($manager, $this->name, Item::TYPE_ROLE, $items, true);
+        });
     }
 
     /**
@@ -142,25 +85,9 @@ class Role extends AuthItem
      */
     public function removeChildren($items)
     {
-        $manager = \Yii::$app->authManager;
-        $role = $manager->getRole($this->name);
-        $success = 0;
-        foreach ($items as $name) {
-            $child = $manager->getPermission($name);
-            if ($this->type == Item::TYPE_ROLE && $child === null) {
-                $child = $manager->getRole($name);
-            }
-            try {
-                $manager->removeChild($role, $child);
-                $success++;
-            } catch (\Exception $exc) {
-                Yii::error($exc->getMessage(), __METHOD__);
-            }
-        }
-        if ($success > 0) {
-            Helper::invalidate();
-        }
-        return $success;
+        return RbacMutation::run(function ($manager) use ($items) {
+            return RbacMutation::changeChildren($manager, $this->name, Item::TYPE_ROLE, $items, false);
+        });
     }
 
     public function getPageParamName($splitor = '-'){
@@ -174,4 +101,49 @@ class Role extends AuthItem
         return \Yii::$app->czaHelper->naming->toSplit($name);
     }
 
+
+    public static function editOptions($manager, $role): array
+    {
+        $children = $role ? $manager->getChildren($role->name) : [];
+        $options = array_filter($manager->getItems(), static function ($item) use ($role, $manager, $children) {
+            return !$role || ($item->name !== $role->name && (isset($children[$item->name]) || $manager->canAddChild($role, $item)));
+        });
+
+        return [
+            'item' => $role ? AuthItem::rbacSummary($role) : null,
+            'options' => array_values(array_map([AuthItem::class, 'rbacSummary'], $options)),
+            'children' => array_values(array_map([AuthItem::class, 'rbacSummary'], $children)),
+            'revision' => RbacMutation::snapshot(array_keys($children)),
+        ];
+    }
+
+    public static function replaceChildren($manager, $role, $input, $revision = null): int
+    {
+        $current = $manager->getChildren($role->name);
+        if ($revision !== null && $revision !== RbacMutation::snapshot(array_keys($current))) {
+            throw new ConflictHttpException('角色子项已更新，请刷新后重试。');
+        }
+        $names = RbacMutation::names($input);
+        $add = [];
+        foreach (array_diff($names, array_keys($current)) as $name) {
+            $child = RbacMutation::item($manager, $name);
+            if ($child->name === $role->name || !$manager->canAddChild($role, $child)) {
+                throw new ConflictHttpException('无法添加「' . $name . '」，此操作会形成循环继承。');
+            }
+            $add[] = $child;
+        }
+
+        foreach (array_diff(array_keys($current), $names) as $name) {
+            if (!$manager->removeChild($role, $current[$name])) {
+                throw new ConflictHttpException('角色子项已变化，请刷新后重试。');
+            }
+        }
+        foreach ($add as $child) {
+            if (!$manager->addChild($role, $child)) {
+                throw new ConflictHttpException('无法添加角色子项。');
+            }
+        }
+
+        return count($names);
+    }
 }

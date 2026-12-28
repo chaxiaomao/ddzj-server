@@ -2,13 +2,12 @@
 
 namespace common\models\c2\query;
 
-use common\models\c2\entity\FeUser;
-use yii\db\ActiveQuery;
+use cza\base\models\statics\EntityModelStatus;
 
-class FeUserQuery extends ActiveQuery
+class FeUserQuery extends LockingActiveQuery
 {
     public function active()
     {
-        return $this->andWhere(['status' => FeUser::STATUS_ACTIVE]);
+        return $this->andWhere(['status' => EntityModelStatus::STATUS_ACTIVE]);
     }
 }

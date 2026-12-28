@@ -3,37 +3,49 @@
 namespace backend\modules\FeUser\controllers;
 
 use backend\models\c2\entity\FeUser;
-use common\models\c2\statics\FeUserType;
+use backend\models\c2\search\FeUserSearch;
+use backend\modules\Admin\components\route\Helper;
 use common\rest\controllers\AuthController;
 use common\rest\models\c2\statics\ResponseDatum;
 use Yii;
-use common\models\c2\search\FeUserSearch;
-
-use cza\base\components\controllers\backend\ModelController as Controller;
+use yii\db\IntegrityException;
+use yii\web\BadRequestHttpException;
 use yii\web\NotFoundHttpException;
-use yii\filters\VerbFilter;
 
 /**
  * DefaultController implements the CRUD actions for FeUser model.
  */
 class DefaultController extends AuthController
 {
-    public $modelClass = 'backend\models\c2\entity\FeUser';
+    public $modelClass = FeUser::class;
 
-    /**
-     * Lists all FeUser models.
-     * @return mixed
-     */
+    public function behaviors()
+    {
+        $behaviors = parent::behaviors();
+        $behaviors['access']['allowActions'][] = 'fe-user/default/access';
+        return $behaviors;
+    }
+
+    protected function verbs()
+    {
+        return [
+            'access' => ['GET'],
+            'index' => ['GET'],
+            'edit' => ['GET', 'POST'],
+        ];
+    }
+
+    public function actionAccess()
+    {
+        return ResponseDatum::getSuccessDatum([
+            'index' => Helper::checkRoute('/fe-user/default/index'),
+            'edit' => Helper::checkRoute('/fe-user/default/edit'),
+        ]);
+    }
+
     public function actionIndex()
     {
-        $searchModel = new FeUserSearch();
-        $dataProvider = $searchModel->search(Yii::$app->request->queryParams);
-        return $dataProvider;
-        //        return $this->render('index', [
-        //            'model' => $this->retrieveModel(),
-        //            'searchModel' => $searchModel,
-        //            'dataProvider' => $dataProvider,
-        //        ]);
+        return (new FeUserSearch())->search(Yii::$app->request->queryParams);
     }
 
     /**
@@ -48,24 +60,47 @@ class DefaultController extends AuthController
         ]);
     }
 
-    /**
-     * create/update a FeUser model.
-     * fit to pajax call
-     * @return mixed
-     */
-    public function actionEdit($id = null)
+    /** Codex：读取或更新已有用户，拒绝修改微信绑定及内部凭据。 */
+    public function actionEdit($id)
     {
-        $model = $this->retrieveModel($id);
-        $model->loadDefaultValues();
-
-        if ($model->load(Yii::$app->request->post())) {
-            if ($model->save()) {
-                return ResponseDatum::getSuccessDatum($model);
-            } else {
-                return ResponseDatum::getErrorDatum($model->errors);
-            }
+        if (!is_scalar($id) || !preg_match('/^[1-9][0-9]{0,18}$/D', (string) $id)) {
+            throw new BadRequestHttpException('无效的用户 ID。');
         }
-        return ResponseDatum::getSuccessDatum($model);
+
+        $query = FeUser::find()->andWhere(['id' => $id]);
+        $request = Yii::$app->request;
+        if (!$request->isPost) {
+            $model = $this->requireUser($query->select(FeUser::ADMIN_FIELDS)->one());
+            return ResponseDatum::getSuccessDatum($model);
+        }
+
+        $values = $request->post('FeUser');
+        if (!is_array($values) || !$values || array_diff(array_keys($values), FeUser::EDITABLE_FIELDS)) {
+            throw new BadRequestHttpException('请提交可维护的用户资料。');
+        }
+
+        try {
+            return FeUser::getDb()->transaction(function () use ($query, $values) {
+                $model = $this->requireUser($query->oneForUpdate());
+                if (!$model->saveAdminChanges($values)) {
+                    return ResponseDatum::getErrorDatum($model->getErrors(), ['msg' => '用户资料保存失败，请检查表单。']);
+                }
+                return ResponseDatum::getSuccessDatum($model, ['msg' => '用户资料已保存。']);
+            });
+        } catch (IntegrityException $exception) {
+            if ((int) ($exception->errorInfo[1] ?? 0) !== 1062 || !array_key_exists('username', $values)) {
+                throw $exception;
+            }
+            return ResponseDatum::getErrorDatum(['username' => ['用户名已被使用。']], ['msg' => '用户资料保存失败，请检查表单。']);
+        }
+    }
+
+    private function requireUser(?FeUser $model): FeUser
+    {
+        if ($model === null) {
+            throw new NotFoundHttpException('用户不存在。');
+        }
+        return $model;
     }
 
     /**
@@ -84,31 +119,5 @@ class DefaultController extends AuthController
         }
     }
 
-    public function actionPromoters()
-    {
-        // $model = FeUser::getHashMap('id', 'username', ['type' => FeUserType::TYPE_PROMOTER]);
-
-        $query = FeUser::find();
-        $partner_id = Yii::$app->user->getPartnerId();
-        if ($partner_id) {
-            $query->joinWith([
-                'partnerBelongs' => function (\yii\db\ActiveQuery $q) use ($partner_id) {
-                    $q->andFilterWhere(['partner_id' => $partner_id]);
-                    $q->andFilterWhere(['entity_class' => \common\models\c2\entity\FeUser::className()]);
-                }
-            ]);
-        }
-        $models = $query
-            ->where(['type' => FeUserType::TYPE_PROMOTER])
-            ->asArray()
-            ->all();
-
-        $data = [];
-        foreach ($models as $k => $item) {
-            $data[] = ['label' => $item['username'], 'value' => $item['id']];
-        }
-
-        return ResponseDatum::getSuccessDatum($data);
-    }
 
 }

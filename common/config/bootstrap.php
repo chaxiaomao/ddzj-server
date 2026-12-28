@@ -33,7 +33,6 @@ Yii::setAlias('@appimage', dirname(dirname(__DIR__)) . '/appimage');
 Yii::setAlias('@console', dirname(dirname(__DIR__)) . '/console');
 Yii::setAlias('@service', dirname(dirname(__DIR__)) . '/service'); ////// 大坑
 
-require_once Yii::getAlias('@common') . '/components/alisdk/aliyun-oss/autoload.php';
 
 // spl_autoload_register(function ($className) {
 //     // 检查命名空间是否以指定的命名空间开头

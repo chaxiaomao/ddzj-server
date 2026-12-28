@@ -32,6 +32,7 @@ return [
         ],
     ],
     'components' => [
+        'authManager' => ['class' => \backend\modules\Admin\components\manager\DbManager::class],
         'urlManager' => array_merge($frontend['components']['urlManager'], [
             'baseUrl' => 'https://www.zycz.cn',
             // 'baseUrl' => 'http://localhost:20080',

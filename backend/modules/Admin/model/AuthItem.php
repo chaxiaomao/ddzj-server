@@ -11,6 +11,10 @@
 
 namespace backend\modules\Admin\model;
 
+use backend\modules\Admin\components\RbacMutation;
+use Yii;
+use yii\web\BadRequestHttpException;
+use yii\web\ConflictHttpException;
 use backend\modules\Admin\components\route\Helper;
 use yii\base\InvalidParamException;
 use yii\behaviors\TimestampBehavior;
@@ -225,4 +229,54 @@ class AuthItem extends \cza\base\models\ActiveRecord {
 
 
 
+
+    public static function rbacSummary($item): array
+    {
+        return [
+            'name' => $item->name,
+            'type' => (int) $item->type,
+            'description' => $item->description,
+            'rule_name' => $item->ruleName,
+            'created_at' => $item->createdAt,
+            'updated_at' => $item->updatedAt,
+        ];
+    }
+
+    public static function saveDefinition($manager, int $type, $id, $values)
+    {
+        if (!is_array($values)) {
+            throw new BadRequestHttpException('请提交有效的表单。');
+        }
+        $name = isset($values['name']) && is_string($values['name']) ? trim($values['name']) : '';
+        $description = $values['description'] ?? '';
+        if ($name === '' || mb_strlen($name) > 64 || preg_match('/[\x00-\x1F\x7F]/u', $name)
+            || !is_string($description) || mb_strlen($description) > 3000) {
+            throw new BadRequestHttpException('名称必填且最多 64 字符，描述最多 3000 字符。');
+        }
+        $current = $id === null ? null : RbacMutation::item($manager, $id, $type);
+        if ($type === Item::TYPE_PERMISSION && ($current === null || $current->name !== $name)) {
+            if ($current !== null && ($current->name[0] === '/' || $name[0] === '/')) {
+                throw new BadRequestHttpException('路由权限的名称无法更改。');
+            }
+            if ($name[0] === '/' && !Route::isProtectedAction($name)) {
+                throw new BadRequestHttpException('该名称没有对应的受保护后台操作。');
+            }
+        }
+        if (($type === Item::TYPE_ROLE && $name[0] === '/') || $name[0] === '@') {
+            throw new BadRequestHttpException('此名称前缀为系统保留。');
+        }
+        $existing = $manager->getItem($name);
+        if ($existing !== null && ($current === null || $existing->name !== $current->name)) {
+            throw new ConflictHttpException('该名称已被使用。');
+        }
+
+        $item = $current ?? ($type === Item::TYPE_ROLE ? $manager->createRole($name) : $manager->createPermission($name));
+        $oldName = $item->name;
+        $item->name = $name;
+        $item->description = trim($description);
+        if (!($current === null ? $manager->add($item) : $manager->update($oldName, $item))) {
+            throw new ConflictHttpException('保存失败，请刷新后重试。');
+        }
+        return $item;
+    }
 }

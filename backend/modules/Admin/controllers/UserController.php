@@ -2,11 +2,10 @@
 
 namespace backend\modules\Admin\controllers;
 
+use backend\modules\Admin\components\RbacMutation;
 use backend\modules\Admin\model\Assignment;
 use backend\modules\Admin\model\BeUser;
 use backend\modules\Admin\model\LoginForm;
-use common\models\c2\entity\Partner;
-use common\models\c2\entity\PartnerBelongs;
 use common\rest\models\c2\statics\ResponseDatum;
 use cza\base\components\controllers\backend\ModelController;
 use cza\base\models\statics\EntityModelStatus;
@@ -31,15 +30,19 @@ class UserController extends \common\rest\controllers\AuthController
 
     public $modelClass = 'backend\modules\Admin\model\BeUser';
 
-    protected function verbs() {
+    protected function verbs()
+    {
         return [
-            'index' => ['POST', 'GET', 'HEAD'],
-            'view' => ['POST', 'GET', 'HEAD'],
+            'index' => ['GET', 'HEAD', 'POST'],
+            'view' => ['GET', 'HEAD', 'POST'],
+            'edit' => ['GET', 'POST'],
+            'assign' => ['POST'],
+            'revoke' => ['POST'],
             'create' => ['POST'],
             'logout' => ['POST'],
             'activate' => ['POST'],
             'update' => ['POST', 'PUT', 'PATCH'],
-            'delete' => ['POST','DELETE'],
+            'delete' => ['POST', 'DELETE'],
         ];
     }
 
@@ -93,29 +96,28 @@ class UserController extends \common\rest\controllers\AuthController
      */
     public function actionEdit($id = null)
     {
-        $model = $this->retrieveModel($id);
-
-        if ($model->isNewRecord) {
-            $model->setScenario('create');
+        $assignment = new Assignment($id);
+        if (!Yii::$app->request->isPost) {
+            return ResponseDatum::getSuccessDatum($assignment->requireUser()->adminFields());
         }
 
-        if ($model->load(Yii::$app->request->post())) {
-            // if ($model->isNewRecord) {
-            //     if ($model->save()) {
-            //         return $this->redirect(['edit', 'id' => $model->id]);
-            //     }
-            // }
-            if ($model->validate() && $model->save()) {
-                // Yii::$app->session->setFlash($model->getMessageName(), [Yii::t('app.c2', 'Saved successful.')]);
-                return ResponseDatum::getSuccessDatum($model);
-            } else {
-                // Yii::$app->session->setFlash($model->getMessageName(), $model->errors);
-                return ResponseDatum::getErrorDatum(null, ['msg' => $model->errors]);
+        $values = Yii::$app->request->post('BeUser');
+        if (!is_array($values) || array_diff(array_keys($values), ['username', 'email', 'password', 'status'])) {
+            throw new BadRequestHttpException('请提交可编辑的管理员资料。');
+        }
+
+        $save = static function () use ($assignment, $values) {
+            $model = $assignment->requireUser();
+            if (!$model->saveAdminProfile($values)) {
+                return ResponseDatum::getErrorDatum($model->getErrors(), ['msg' => '请检查管理员资料。']);
             }
-        }
 
-        return ResponseDatum::getSuccessDatum($model);
-        // return (Yii::$app->request->isAjax) ? $this->renderAjax('edit', ['model' => $model,]) : $this->render('edit', ['model' => $model,]);
+            return ResponseDatum::getSuccessDatum($model->adminFields(), ['msg' => '管理员资料已保存。']);
+        };
+        if (array_key_exists('password', $values) || array_key_exists('status', $values)) {
+            return RbacMutation::run($save);
+        }
+        return $save();
     }
 
     /**
@@ -125,10 +127,7 @@ class UserController extends \common\rest\controllers\AuthController
      */
     public function actionView($id)
     {
-        // return $this->render('view', [
-        //     'model' => $this->findModel($id),
-        // ]);
-        return ResponseDatum::getSuccessDatum($this->findModel($id));
+        return ResponseDatum::getSuccessDatum((new \backend\modules\Admin\model\Assignment($id))->requireUser()->adminFields());
     }
 
     /**
@@ -139,9 +138,13 @@ class UserController extends \common\rest\controllers\AuthController
      */
     public function actionDelete($id)
     {
-        $this->findModel($id)->delete();
-
-        // return $this->redirect(['index']);
+        RbacMutation::run(function ($manager) use ($id) {
+            $user = (new \backend\modules\Admin\model\Assignment($id))->requireUser();
+            $manager->revokeAll($user->id);
+            if (!$user->delete()) {
+                throw new \yii\web\ConflictHttpException('管理员删除失败。');
+            }
+        });
         return ResponseDatum::getSuccessDatum();
     }
 
@@ -317,11 +320,9 @@ class UserController extends \common\rest\controllers\AuthController
      */
     public function actionAssign($id)
     {
-        $items = Yii::$app->getRequest()->post('items', []);
-        $model = new Assignment($id);
-        $success = $model->assign($items);
-        Yii::$app->getResponse()->format = 'json';
-        return array_merge($model->getItems(), ['success' => $success]);
+        $assignment = new Assignment($id);
+        $count = $assignment->grant(Yii::$app->request->post('items', []));
+        return array_merge($assignment->getItems(), ['success' => $count]);
     }
 
     /**
@@ -338,23 +339,5 @@ class UserController extends \common\rest\controllers\AuthController
         return array_merge($model->getItems(), ['success' => $success]);
     }
 
-    public function actionInitPartnerOptions($id = null)
-    {
-        $data = [];
-        foreach (Partner::getHashMap('id', 'name') as $k => $item) {
-            $data[] = ['label' => $item, 'value' => $k];
-        }
-        if ($id) {
-            $model = PartnerBelongs::findOne([
-                'entity_class' => BeUser::className(),
-                'entity_id' => $id,
-                'status' => EntityModelStatus::STATUS_ACTIVE,
-            ]);
-        }
-        return ResponseDatum::getSuccessDatum([
-            'opts' => $data,
-            'partner_id' => isset($model) && $model ? $model->partner_id : 0,
-        ]);
-    }
 
 }

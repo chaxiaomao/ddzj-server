@@ -32,68 +32,56 @@ class BeUserSearch extends BeUser {
      *
      * @return ActiveDataProvider
      */
-    public function search($params) {
-        $query = self::find();
-       //$query->select('*');
-       //  $query->joinWith('profile');
+    public function search($params)
+    {
+        $filters = $params[$this->formName()] ?? [];
+        if (!is_array($filters)) {
+            throw new \yii\web\BadRequestHttpException('搜索条件无效。');
+        }
+        foreach (['keyword', 'username', 'email', 'status', 'rule', 'registration_ip'] as $field) {
+            if (isset($filters[$field]) && !is_scalar($filters[$field])) {
+                throw new \yii\web\BadRequestHttpException('搜索条件无效。');
+            }
+        }
 
-        // Add default Order
-        $dataProvider = new ActiveDataProvider([
+        $query = (new Query())->select(BeUser::ADMIN_FIELDS)->from(BeUser::tableName());
+        $keyword = trim((string) ($filters['keyword'] ?? ''));
+        if ($keyword !== '') {
+            $matches = ['or', ['like', 'username', $keyword], ['like', 'email', $keyword]];
+            if (preg_match('/^[1-9][0-9]{0,18}$/D', $keyword)) {
+                $matches[] = ['id' => $keyword];
+            }
+            $query->andWhere($matches);
+        }
+        $query->andFilterWhere(['like', 'username', $filters['username'] ?? null])
+            ->andFilterWhere(['like', 'email', $filters['email'] ?? null])
+            ->andFilterWhere(['registration_ip' => $filters['registration_ip'] ?? null]);
+        $active = \cza\base\models\statics\EntityModelStatus::STATUS_ACTIVE;
+        if (($filters['status'] ?? '') === 'active') {
+            $query->andWhere(['status' => $active, 'blocked_at' => null]);
+        } elseif (($filters['status'] ?? '') === 'inactive') {
+            $query->andWhere(['or', ['<>', 'status', $active], ['not', ['blocked_at' => null]]]);
+        } else {
+            $query->andFilterWhere(['status' => $filters['status'] ?? null]);
+        }
+        if (isset($filters['rule']) && $filters['rule'] !== '') {
+            $manager = \Yii::$app->authManager;
+            $role = $manager->getRole((string) $filters['rule']);
+            $ids = (new Query())->select('user_id')->from($manager->assignmentTable)
+                ->where(['item_name' => $role ? $role->name : null]);
+            $query->andWhere(['in', 'id', $ids]);
+        }
+
+        return new ActiveDataProvider([
             'query' => $query,
-            'pagination' => [
-                'pageSize' => isset($params['pageSize']) ? $params['pageSize'] : 10, // 每页显示的记录数，您可以根据需要更改此值
+            'key' => 'id',
+            'pagination' => ['params' => $params, 'pageSizeParam' => 'pageSize', 'defaultPageSize' => 20, 'pageSizeLimit' => [1, 50]],
+            'sort' => [
+                'params' => $params,
+                'attributes' => ['id', 'username', 'email', 'created_at', 'last_login_at'],
+                'defaultOrder' => ['id' => SORT_DESC],
             ],
         ]);
-
-        // Override Sort Attributes
-        $dataProvider->setSort([
-            'attributes' => [
-                'id',
-                'username',
-                'firstname',
-                'lastname',
-                'birthday',
-                'email',
-                'rule',
-                'mobile_number',
-                // 'created_at' => [
-                //     'asc' => ['{{%be_user}}.created_at' => SORT_ASC],
-                //     'desc' => ['{{%be_user}}.created_at' => SORT_DESC],
-                // ],
-                'last_login_at'
-            ],
-            'defaultOrder' => [
-                'id' => SORT_DESC
-            ],
-        ]);
-
-        if (!($this->load($params) && $this->validate())) {
-            return $dataProvider;
-        }
-
-//        if ($this->created_at !== null) {
-//            $date = strtotime($this->created_at);
-//            $query->andFilterWhere(['between', 'created_at', $date, $date + 3600 * 24]);
-//        }
-
-        $query->andFilterWhere(['like', 'username', $this->username])
-                ->andFilterWhere(['like', 'profile.firstname', $this->firstname])
-                ->andFilterWhere(['like', 'profile.lastname', $this->lastname])
-                ->andFilterWhere(['like', 'profile.birthday', $this->birthday])
-                ->andFilterWhere(['like', 'email', $this->email])
-                // ->andFilterWhere(['like','{{%be_user}}.mobile_number',$this->mobile_number])
-                ->andFilterWhere(['registration_ip' => $this->registration_ip]);
-
-        if ($this->rule !== "") {
-            $query->andWhere('`id` IN (
-                SELECT {{%auth_assignment}}.user_id FROM {{%auth_assignment}} 
-                WHERE {{%auth_assignment}}.`item_name` = "' . $this->rule . '")'
-            );
-        }
-
-        // Print SQL query
-        //Svar_dump($query->createCommand()->sql); exit();
-        return $dataProvider;
     }
 
     /**

@@ -2,6 +2,9 @@
 
 namespace backend\modules\Admin\controllers;
 
+use backend\modules\Admin\components\RbacMutation;
+use backend\modules\Admin\model\AuthItem;
+use yii\web\BadRequestHttpException;
 use backend\modules\Admin\components\route\Helper;
 use backend\modules\Admin\model\Role;
 use common\rest\controllers\AuthController;
@@ -59,21 +62,26 @@ class RoleController extends AuthController
      */
     public function actionEdit($id = null)
     {
-        $model = $this->findModel($id);
-        // print_r(Yii::$app->request->post());
-
-        if ($model->load(Yii::$app->request->post())) {
-            if ($model->save()) {
-                return ResponseDatum::getSuccessDatum($model);
-                // return $this->redirect(Url::to(['edit', 'id' => $model->name]));
-            } else {
-                return ResponseDatum::getErrorDatum($model->errors);
-                // Yii::$app->session->setFlash($model->getMessageName(), $model->errors);
-            }
+        $manager = Yii::$app->authManager;
+        if (!Yii::$app->request->isPost) {
+            $role = $id === null ? null : RbacMutation::item($manager, $id, Item::TYPE_ROLE);
+            return ResponseDatum::getSuccessDatum(Role::editOptions($manager, $role));
         }
 
-        return ResponseDatum::getSuccessDatum($model);
-        // return (Yii::$app->request->isAjax) ? $this->renderAjax('edit', [ 'model' => $model,]) : $this->render('edit', [ 'model' => $model,]);
+        $request = Yii::$app->request;
+        $data = RbacMutation::run(static function ($manager) use ($request, $id) {
+            $values = $request->post('Role');
+            $role = AuthItem::saveDefinition($manager, Item::TYPE_ROLE, $id, $values);
+            if (array_key_exists('children', $values)) {
+                $revision = $values['revision'] ?? null;
+                if (!is_string($revision) || $revision === '') {
+                    throw new BadRequestHttpException('请先加载当前角色的继承关系。');
+                }
+                Role::replaceChildren($manager, $role, $values['children'], $revision);
+            }
+            return Role::editOptions($manager, $role);
+        });
+        return ResponseDatum::getSuccessDatum($data, ['msg' => '角色已保存。']);
     }
 
     public function actionEditItems($id)
@@ -150,34 +158,56 @@ class RoleController extends AuthController
      */
     public function actionDelete($id)
     {
-        $item = \Yii::$app->authManager->getRole($id);
-        \Yii::$app->authManager->remove($item);
-        // Configs::authManager()->remove(Configs::authManager()->getPermission($id));
-        Helper::invalidate();
-
-        return ResponseDatum::getSuccessDatum();
+        RbacMutation::run(static function ($manager) use ($id) {
+            RbacMutation::delete($manager, $id, Item::TYPE_ROLE);
+        });
+        return ResponseDatum::getSuccessDatum(null, ['msg' => '角色已删除。']);
     }
 
     public function actionMultipleDelete($id = null)
     {
-        $ids = explode(',', Yii::$app->request->post('ids', []));
-        foreach ($ids as $id) {
-            $item = \Yii::$app->authManager->getRole($id);
-            \Yii::$app->authManager->remove($item);
-        }
-        Helper::invalidate();
+        $input = Yii::$app->request->post('ids', '');
+        $names = RbacMutation::names(is_string($input) ? explode(',', $input) : $input);
+        RbacMutation::run(static function ($manager) use ($names) {
+            foreach ($names as $name) {
+                RbacMutation::delete($manager, $name, Item::TYPE_ROLE);
+            }
+        });
         return ResponseDatum::getSuccessDatum();
     }
 
     public function actionAssigment($id)
     {
-        $model = $this->findModel($id);
-        if (empty($model)) {
-            throw new NotFoundHttpException('The requested page does not exist.');
-        }
-        $items = Yii::$app->getRequest()->post('items', []);
-        $success = $model->addChildren($items);
-        return ResponseDatum::getSuccessDatum($success);
+        $items = Yii::$app->request->post('items', []);
+        $count = RbacMutation::run(static function ($manager) use ($id, $items) {
+            return Role::replaceChildren($manager, RbacMutation::item($manager, $id, Item::TYPE_ROLE), $items);
+        });
+        return ResponseDatum::getSuccessDatum($count);
     }
 
+
+    protected function verbs()
+    {
+        return [
+            'index' => ['GET', 'HEAD'],
+            'view' => ['GET', 'HEAD'],
+            'edit' => ['GET', 'POST'],
+            'delete' => ['POST'],
+            'multiple-delete' => ['POST'],
+            'assigment' => ['POST'],
+            'create-route' => ['POST'],
+            'assign-route' => ['POST'],
+            'remove-route' => ['POST'],
+        ];
+    }
+
+    public function actionView($id)
+    {
+        $manager = Yii::$app->authManager;
+        $role = RbacMutation::item($manager, $id, Item::TYPE_ROLE);
+        return ResponseDatum::getSuccessDatum([
+            'item' => AuthItem::rbacSummary($role),
+            'children' => array_values(array_map([AuthItem::class, 'rbacSummary'], $manager->getChildren($role->name))),
+        ]);
+    }
 }

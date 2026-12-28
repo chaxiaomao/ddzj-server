@@ -2,14 +2,15 @@
 
 namespace backend\controllers;
 
-use common\models\c2\entity\Company;
-use common\models\c2\entity\Terms;
-use common\models\LoginForm;
-use common\rest\controllers\AuthController;
+use common\models\c2\entity\BlindBoxPartyCity;
+use common\models\c2\statics\BlindBoxPartyKindType;
+use common\models\c2\statics\BlindBoxPartyTableType;
+use common\models\c2\statics\EntityAttachmentType;
+use common\rest\controllers\Controller;
+use common\rest\models\c2\statics\ResponseDatum;
 use Yii;
 use yii\filters\VerbFilter;
 use yii\filters\AccessControl;
-use yii\web\Controller;
 use yii\web\Response;
 
 /**
@@ -17,87 +18,25 @@ use yii\web\Response;
  */
 class SiteController extends Controller
 {
-    /**
-     * {@inheritdoc}
-     */
-    public function behaviors()
-    {
-        return [
-            'access' => [
-                'class' => AccessControl::className(),
-                'rules' => [
-                    [
-                        'actions' => ['login', 'error', 'test'],
-                        'allow' => true,
-                    ],
-                    [
-                        'actions' => ['logout', 'index'],
-                        'allow' => true,
-                        'roles' => ['@'],
-                    ],
-                ],
-            ],
-            'verbs' => [
-                'class' => VerbFilter::className(),
-                'actions' => [
-                    'logout' => ['post'],
-                ],
-            ],
-        ];
-    }
 
-    /**
-     * {@inheritdoc}
-     */
-    public function actions()
-    {
-        return [
-            'error' => [
-                'class' => 'yii\web\ErrorAction',
-            ],
-        ];
-    }
+
 
     public function actionIndex()
     {
-        $this->layout = false;
-        return [];
+        return '';
     }
 
-    /**
-     * Login action.
-     *
-     * @return string|Response
-     */
-    public function actionLogin()
+    public function actionSettings()
     {
-        // if (!Yii::$app->user->isGuest) {
-        //     return $this->goHome();
-        // }
-        //
-        // $this->layout = 'blank';
-        //
-        // $model = new LoginForm();
-        // if ($model->load(Yii::$app->request->post()) && $model->login()) {
-        //     return $this->goBack();
-        // }
-        //
-        // $model->password = '';
-        //
-        // return $this->render('login', [
-        //     'model' => $model,
-        // ]);
+        return ResponseDatum::getSuccessDatum([
+            'entity_attachment_type' => EntityAttachmentType::getHashMap('id', 'label'),
+            'blind_box_party' => [
+                'cities' => BlindBoxPartyCity::find()->select(['id' => 'code', 'label' => 'name'])
+                    ->orderBy(['position' => SORT_ASC, 'code' => SORT_ASC])->asArray()->all(),
+                'kinds' => array_values(BlindBoxPartyKindType::getData()),
+                'table_types' => array_values(BlindBoxPartyTableType::getData()),
+            ],
+        ]);
     }
 
-    /**
-     * Logout action.
-     *
-     * @return Response
-     */
-    public function actionLogout()
-    {
-        Yii::$app->user->logout();
-
-        return $this->goHome();
-    }
 }

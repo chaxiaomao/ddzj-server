@@ -46,8 +46,8 @@ class LoginForm extends Model
     {
         if (!$this->hasErrors()) {
             $user = $this->getUser();
-            if (!$user || !$user->validatePassword($this->password)) {
-                $this->addError($attribute, 'Incorrect username or password.');
+            if (!$user || (int) $user->status !== EntityModelStatus::STATUS_ACTIVE || $user->blocked_at !== null || !$user->validatePassword($this->password)) {
+                $this->addError($attribute, '用户名或密码错误，或账号已停用。');
             }
         }
     }
@@ -87,11 +87,8 @@ class LoginForm extends Model
     public function getUser()
     {
         if ($this->_user === false) {
-            $class = Yii::$app->getUser()->identityClass ? : 'mdm\admin\models\User';
+            $class = Yii::$app->getUser()->identityClass ?: 'mdm\admin\models\User';
             $this->_user = $class::findByUsername($this->username);
-            if ($this->_user && $this->_user->status != EntityModelStatus::STATUS_ACTIVE) {
-                $this->addError($this->_user->status, 'Account InActive.');
-            }
         }
 
         return $this->_user;

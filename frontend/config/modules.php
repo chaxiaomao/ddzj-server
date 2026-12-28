@@ -16,6 +16,7 @@ return [
      * Frontend main modules
      */
     'blind_box_party' => ['class' => 'frontend\modules\BlindBoxParty\Module'],
+    'settings' => ['class' => 'frontend\modules\Settings\Module'],
     'user' => [ 'class' => 'frontend\modules\User\Module',],
 
 ];

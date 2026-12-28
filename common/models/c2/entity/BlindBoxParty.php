@@ -29,7 +29,7 @@ class BlindBoxParty extends \cza\base\models\ActiveRecord
     public function rules()
     {
         return [
-            [['city_code', 'city_name', 'kind', 'title', 'starts_at', 'venue_title', 'table_types', 'fee_fen'], 'required'],
+            [['city_code', 'city_name', 'kind', 'title', 'starts_at', 'table_types', 'fee_fen'], 'required'],
             ['city_code', 'match', 'pattern' => '/\A[0-9]{6}\z/'],
             ['kind', 'in', 'range' => self::kinds()],
             [['starts_at', 'alternate_starts_at', 'extra_starts_at'], 'datetime', 'format' => 'php:Y-m-d H:i:s'],
@@ -37,7 +37,7 @@ class BlindBoxParty extends \cza\base\models\ActiveRecord
             ['city_name', 'string', 'max' => 32],
             ['eyebrow', 'string', 'max' => 100],
             [['title', 'fee_label'], 'string', 'max' => 120],
-            [['subtitle', 'duration_note', 'venue_title', 'venue_note'], 'string', 'max' => 255],
+            [['subtitle', 'duration_note'], 'string', 'max' => 255],
             ['cover_url', 'url', 'validSchemes' => ['http', 'https']],
             [['table_types', 'tags', 'fee_items', 'party_sizes'], 'validateJsonList'],
             ['how_to_html', 'string'],
@@ -60,6 +60,12 @@ class BlindBoxParty extends \cza\base\models\ActiveRecord
         }))) {
             $this->addError($attribute, '请选择有效的桌型');
         }
+    }
+
+    /** Codex：以活动当前开放的桌型为准。 */
+    public function supportsTableType(string $type): bool
+    {
+        return BlindBoxPartyTableType::getData($type) !== null && in_array($type, $this->jsonList('table_types'), true);
     }
 
     protected function jsonList($attribute, array $default = [])

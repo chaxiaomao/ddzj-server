@@ -2,6 +2,7 @@
 
 namespace frontend\models\c2\entity;
 
+use cza\base\models\statics\EntityModelStatus;
 use Yii;
 use yii\db\IntegrityException;
 use yii\web\ForbiddenHttpException;
@@ -21,7 +22,7 @@ class FeUser extends \common\models\c2\entity\FeUser
             $user = new static();
             $user->username = self::generateUsername();
             $user->display_name = '微信用户';
-            $user->status = self::STATUS_ACTIVE;
+            $user->status = EntityModelStatus::STATUS_ACTIVE;
             $user->wx_openid = $openid;
             $user->wx_unionid = $unionid;
             $user->auth_key = Yii::$app->security->generateRandomString();
@@ -52,17 +53,17 @@ class FeUser extends \common\models\c2\entity\FeUser
 
     private function recordWechatLogin(?string $unionid): void
     {
-        if ((int) $this->status !== self::STATUS_ACTIVE) {
+        if ((int) $this->status !== EntityModelStatus::STATUS_ACTIVE) {
             throw new ForbiddenHttpException('该账号当前不可用');
         }
 
         if (!$this->access_token) {
             self::updateAll(
                 ['access_token' => Yii::$app->security->generateRandomString(48)],
-                ['and', ['id' => $this->id, 'status' => self::STATUS_ACTIVE],
+                ['and', ['id' => $this->id, 'status' => EntityModelStatus::STATUS_ACTIVE],
                     ['or', ['access_token' => null], ['access_token' => '']]]
             );
-            if (!$this->refresh() || (int) $this->status !== self::STATUS_ACTIVE) {
+            if (!$this->refresh() || (int) $this->status !== EntityModelStatus::STATUS_ACTIVE) {
                 throw new ForbiddenHttpException('该账号当前不可用');
             }
         }

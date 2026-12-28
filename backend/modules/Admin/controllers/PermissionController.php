@@ -2,6 +2,8 @@
 
 namespace backend\modules\Admin\controllers;
 
+use backend\modules\Admin\components\RbacMutation;
+use backend\modules\Admin\model\AuthItem;
 use backend\modules\Admin\components\route\Configs;
 use backend\modules\Admin\components\route\Helper;
 use backend\modules\Admin\model\Permission;
@@ -61,21 +63,16 @@ class PermissionController extends AuthController
      */
     public function actionEdit($id = null)
     {
-       $model = $this->findModel($id);
-        // print_r(Yii::$app->request->post());
-
-        if ($model->load(Yii::$app->request->post())) {
-            if ($model->save()) {
-                return ResponseDatum::getSuccessDatum($model);
-                // return $this->redirect(Url::to(['edit', 'id' => $model->name]));
-            } else {
-                return ResponseDatum::getErrorDatum($model->errors);
-                // Yii::$app->session->setFlash($model->getMessageName(), $model->errors);
-            }
+        if (!Yii::$app->request->isPost) {
+            $item = $id === null ? null : RbacMutation::item(Yii::$app->authManager, $id, Item::TYPE_PERMISSION);
+            return ResponseDatum::getSuccessDatum($item === null ? null : AuthItem::rbacSummary($item));
         }
 
-        return ResponseDatum::getSuccessDatum($model);
-        // return (Yii::$app->request->isAjax) ? $this->renderAjax('edit', [ 'model' => $model,]) : $this->render('edit', [ 'model' => $model,]);
+        $values = Yii::$app->request->post('Permission');
+        $item = RbacMutation::run(static function ($manager) use ($id, $values) {
+            return AuthItem::saveDefinition($manager, Item::TYPE_PERMISSION, $id, $values);
+        });
+        return ResponseDatum::getSuccessDatum(AuthItem::rbacSummary($item), ['msg' => '权限已保存。']);
     }
 
     public function actionRoutes($id)
@@ -195,23 +192,37 @@ class PermissionController extends AuthController
      */
     public function actionDelete($id)
     {
-        $item = \Yii::$app->authManager->getPermission($id);
-        \Yii::$app->authManager->remove($item);
-        // Configs::authManager()->remove(Configs::authManager()->getPermission($id));
-        Helper::invalidate();
-
-        return ResponseDatum::getSuccessDatum();
+        RbacMutation::run(static function ($manager) use ($id) {
+            RbacMutation::delete($manager, $id, Item::TYPE_PERMISSION);
+        });
+        return ResponseDatum::getSuccessDatum(null, ['msg' => '权限已删除。']);
     }
 
     public function actionMultipleDelete($id = null)
     {
-        $ids = explode(',', Yii::$app->request->post('ids', []));
-        foreach ($ids as $id) {
-            $item = \Yii::$app->authManager->getPermission($id);
-            \Yii::$app->authManager->remove($item);
-        }
-        Helper::invalidate();
+        $input = Yii::$app->request->post('ids', '');
+        $names = RbacMutation::names(is_string($input) ? explode(',', $input) : $input);
+        RbacMutation::run(static function ($manager) use ($names) {
+            foreach ($names as $name) {
+                RbacMutation::delete($manager, $name, Item::TYPE_PERMISSION);
+            }
+        });
         return ResponseDatum::getSuccessDatum();
     }
 
+
+    protected function verbs()
+    {
+        return [
+            'index' => ['GET', 'HEAD'],
+            'edit' => ['GET', 'POST'],
+            'delete' => ['POST'],
+            'multiple-delete' => ['POST'],
+            'assign-item' => ['POST'],
+            'edit-route' => ['GET', 'POST'],
+            'create-route' => ['POST'],
+            'assign-route' => ['POST'],
+            'remove-route' => ['POST'],
+        ];
+    }
 }

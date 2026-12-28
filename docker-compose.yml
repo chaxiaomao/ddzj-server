@@ -17,6 +17,7 @@ services:
 
   backend:
     build: backend
+    image: ${DDZJ_BACKEND_IMAGE:-ddzjserver-backend}
     restart: always
     ports:
       - 21080:80
@@ -25,6 +26,27 @@ services:
       #- ~/.composer-docker/cache:/root/.composer/cache:delegated
       # Mount source-code for development
       - ./:/app
+
+  scheduler:
+    image: ${DDZJ_BACKEND_IMAGE:-ddzjserver-backend}
+    depends_on:
+      - backend
+    restart: always
+    working_dir: /app
+    volumes:
+      - ./:/app
+    command:
+      - /bin/sh
+      - -c
+      - |
+        while true; do
+          php yii signup-notice/run
+          php yii signup-order/reconcile
+          sleep 60
+        done
+    networks:
+      - default
+      - database
 
   service:
     build: service
@@ -65,3 +87,8 @@ services:
   #    - POSTGRES_DB=yii2advanced
   #    - POSTGRES_USER=yii2advanced
   #    - POSTGRES_PASSWORD=secret
+
+networks:
+  database:
+    external: true
+    name: ${DDZJ_DATABASE_NETWORK:-docker-ss_default}

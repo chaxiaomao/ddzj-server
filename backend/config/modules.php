@@ -61,6 +61,9 @@ return [
     ],
 
 
+    'blind-box-party' => [
+        'class' => 'backend\\modules\\BlindBoxParty\\Module',
+    ],
     'fe-user' => [
         'class' => 'backend\modules\FeUser\Module',
     ],
