@@ -26,8 +26,9 @@ class SignupPaymentController extends Controller
         $response->format = Response::FORMAT_RAW;
         $response->headers->set('Content-Type', 'text/xml; charset=utf-8');
         try {
-            $gateway = new SignupPayment();
-            $result = $gateway->notification(Yii::$app->request->rawBody);
+            $body = Yii::$app->request->rawBody;
+            $gateway = SignupPayment::forNotification($body);
+            $result = $gateway->notification($body);
             $id = $result['out_trade_no'] ?? '';
             $order = $id !== '' ? SignupOrder::findOne($id) : null;
             if (!$order) {

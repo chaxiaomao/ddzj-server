@@ -78,7 +78,12 @@ class SignupOrderController extends AuthController
 
     public function actionPay()
     {
-        return ResponseDatum::getSuccessDatum($this->owned(Yii::$app->request->post('id'))->preparePayment(Yii::$app->user->identity));
+        $request = Yii::$app->request;
+        $channel = $request->post('channel', 'mini-program');
+        if (!in_array($channel, ['mini-program', 'official-account', 'browser'], true)) {
+            throw new \yii\web\BadRequestHttpException('支付渠道无效');
+        }
+        return ResponseDatum::getSuccessDatum($this->owned($request->post('id'))->preparePayment(Yii::$app->user->identity, $channel));
     }
 
     public function actionRefresh()

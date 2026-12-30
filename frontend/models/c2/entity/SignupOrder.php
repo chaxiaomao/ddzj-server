@@ -138,7 +138,22 @@ class SignupOrder extends \common\models\c2\entity\SignupOrder
     }
 
     /** Codex：锁定订单后记录请求，再向微信发起预支付。网络超时仍保留占位供后续核对。 */
-    public function preparePayment(FeUser $user): array
+    public function preparePayment(FeUser $user, string $channel = 'mini-program'): array
+    {
+        $mutex = new \yii\mutex\MysqlMutex(['db' => static::getDb()]);
+        $key = 'signup-prepay:' . $this->id;
+        if (!$mutex->acquire($key, 3)) {
+            throw new ConflictHttpException('订单正在发起支付，请稍后重试');
+        }
+        try {
+            if (!$this->refresh()) throw new NotFoundHttpException('未找到该报名订单');
+            return $this->preparePaymentForChannel($user, $channel);
+        } finally {
+            $mutex->release($key);
+        }
+    }
+
+    private function preparePaymentForChannel(FeUser $user, string $channel): array
     {
         if ($this->payment_status === self::PAID) {
             return ['order' => $this->presentation(), 'payment' => null];
@@ -155,12 +170,21 @@ class SignupOrder extends \common\models\c2\entity\SignupOrder
             }
             return ['order' => $this->presentation(), 'payment' => null];
         }
-        if (!$user->wx_openid) {
-            throw new ConflictHttpException('请使用微信小程序登录后支付');
+        if ($channel === 'browser') {
+            throw new ConflictHttpException('请在微信内打开订单后支付');
         }
-        $gateway = new SignupPayment();
-        if ($this->payment_request && (json_decode($this->payment_request, true)['api_version'] ?? null) !== 2) {
+        $official = $channel === 'official-account';
+        $openid = $official ? $user->gzh_openid : $user->wx_openid;
+        if (!$openid) {
+            throw new ConflictHttpException($official ? '请先完成公众号网页授权' : '请使用微信小程序登录后支付');
+        }
+        $gateway = new SignupPayment($official);
+        $previous = $this->payment_request ? json_decode($this->payment_request, true) : null;
+        if ($this->payment_request && ($previous['api_version'] ?? null) !== 2) {
             throw new ConflictHttpException('该订单已发起旧版支付，请先在订单记录核对状态');
+        }
+        if ($previous && (($previous['channel'] ?? 'mini-program') !== $channel || ($previous['appid'] ?? '') !== $gateway->appId)) {
+            throw new ConflictHttpException('该订单已通过其他渠道发起支付，请返回原渠道完成或等待订单关闭');
         }
         if (!$this->prepay_id) {
             $ip = Yii::$app->request->userIP;
@@ -181,9 +205,9 @@ class SignupOrder extends \common\models\c2\entity\SignupOrder
                 'total_fee' => (int) $this->total_fen,
                 'fee_type' => 'CNY',
                 'trade_type' => 'JSAPI',
-                'openid' => $user->wx_openid,
+                'openid' => $openid,
             ];
-            $summary = $payload + ['api_version' => 2, 'appid' => $gateway->appId, 'mch_id' => $gateway->merchant,
+            $summary = $payload + ['api_version' => 2, 'appid' => $gateway->appId, 'mch_id' => $gateway->merchant, 'channel' => $channel,
                 'attempt' => bin2hex(random_bytes(8))];
             unset($summary['openid'], $summary['spbill_create_ip']);
             $registered = static::updateAll(['payment_request' => Json::encode($summary)],
@@ -231,7 +255,7 @@ class SignupOrder extends \common\models\c2\entity\SignupOrder
             return;
         }
 
-        $gateway = new SignupPayment();
+        $gateway = new SignupPayment($this->usesOfficialPayment());
         [$result, $verified] = $gateway->queryOrder($this->id);
         if (!$verified || ($result['return_code'] ?? '') !== 'SUCCESS') {
             throw new ServerErrorHttpException('微信支付查询暂不可用，请稍后重试');
@@ -270,16 +294,25 @@ class SignupOrder extends \common\models\c2\entity\SignupOrder
         $this->refresh();
     }
 
+    private function usesOfficialPayment(): bool
+    {
+        $request = json_decode($this->payment_request ?: '', true);
+        return ($request['channel'] ?? '') === 'official-account';
+    }
+
     public function confirmWechat(SignupPayment $gateway, array $result): void
     {
         $user = FeUser::findOne($this->user_id);
+        $official = $this->usesOfficialPayment();
+        $expectedAppId = (string) (Yii::$app->params[$official ? 'gzh_appid' : 'wx_appid'] ?? '');
+        $openid = $official ? ($user->gzh_openid ?? null) : ($user->wx_openid ?? null);
         $total = $result['total_fee'] ?? '';
         $transactionId = $result['transaction_id'] ?? '';
         if (($result['out_trade_no'] ?? '') !== $this->id || ($result['trade_state'] ?? '') !== 'SUCCESS'
             || ($result['appid'] ?? '') !== $gateway->appId || ($result['mch_id'] ?? '') !== $gateway->merchant
             || !ctype_digit($total) || strlen($total) > 10 || (int) $total !== (int) $this->total_fen
             || ($result['fee_type'] ?? 'CNY') !== 'CNY'
-            || !$user || !$user->wx_openid || ($result['openid'] ?? '') !== $user->wx_openid
+            || $gateway->appId !== $expectedAppId || !$openid || ($result['openid'] ?? '') !== $openid
             || !preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $transactionId)) {
             throw new BadRequestHttpException('微信支付结果与订单不符');
         }

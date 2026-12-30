@@ -14,10 +14,10 @@ class SignupPayment
     public $appId;
     public $merchant;
 
-    public function __construct()
+    public function __construct(bool $officialAccount = false)
     {
         $params = Yii::$app->params;
-        $this->appId = (string) ($params['wx_appid'] ?? '');
+        $this->appId = (string) ($params[$officialAccount ? 'gzh_appid' : 'wx_appid'] ?? '');
         $this->merchant = (string) ($params['merch_id'] ?? '');
         $this->key = (string) ($params['wx_pay_api_v2_key'] ?? $params['merch_key'] ?? getenv('WX_PAY_API_V2_KEY'));
         if ($this->key === '' && (string) ($params['wechat']['merchantId'] ?? '') === $this->merchant) {
@@ -65,6 +65,14 @@ class SignupPayment
             'signType' => self::SIGN_TYPE,
         ];
         return $fields + ['paySign' => $this->sign($fields, self::SIGN_TYPE)];
+    }
+
+    /** Codex：按通知中的 AppID 选择候选配置，仍由 notification 验签并核对商户。 */
+    public static function forNotification(string $body): self
+    {
+        $appId = self::decodeXml($body)['appid'] ?? '';
+        $officialAppId = (string) (Yii::$app->params['gzh_appid'] ?? '');
+        return new self($officialAppId !== '' && $appId === $officialAppId);
     }
 
     /** Codex：支付结果通知包含明文 XML，仅处理已通过商户密钥验签的成功结果。 */

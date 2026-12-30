@@ -19,6 +19,7 @@ use yii\web\IdentityInterface;
  * @property string|null $wx_avatar
  * @property string|null $display_name
  * @property string|null $wx_openid
+ * @property string|null $gzh_openid
  * @property string|null $wx_unionid
  * @property string|null $registered_at
  * @property string|null $registration_ip
