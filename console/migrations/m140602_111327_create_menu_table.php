@@ -1,6 +1,6 @@
 <?php
 
-use mdm\admin\components\Configs;
+use backend\modules\Admin\components\route\Configs;
 
 /**
  * Migration table of table_menu
